@@ -4,10 +4,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>NEPLUSA QR Scanner</title>
-
+<title>NEPLUSA Smart Ibadah</title>
 <script src="https://unpkg.com/html5-qrcode"></script>
-
 <style>
 body {
   font-family: Arial, sans-serif;
@@ -22,9 +20,9 @@ header {
   font-weight: bold;
 }
 main {
-  max-width: 600px;
+  max-width: 550px;
   margin: 25px auto;
-  padding: 20px;
+  padding: 15px;
 }
 .card {
   background: white;
@@ -34,110 +32,175 @@ main {
 }
 button {
   width: 100%;
-  padding: 14px;
-  margin-top: 10px;
+  padding: 13px;
+  margin: 6px 0;
   border: 0;
   border-radius: 8px;
   background: #104638;
   color: white;
   font-weight: bold;
-  font-size: 16px;
+  cursor: pointer;
 }
-button.stop {
-  background: #777;
+button:disabled {
+  background: #999;
 }
 #reader {
   width: 100%;
   margin-top: 15px;
 }
-#hasil {
-  background: #edf5f1;
-  padding: 15px;
-  margin-top: 15px;
+#status {
+  padding: 13px;
+  margin-top: 12px;
   border-radius: 8px;
+  background: #edf5f1;
   overflow-wrap: anywhere;
 }
 </style>
 </head>
-
 <body>
 
 <header>
-NEPLUSA SMART IBADAH<br>
-<small>QR Scanner Absensi Sholat</small>
+  NEPLUSA SMART IBADAH
+  <div>QR Scanner Absensi Sholat</div>
 </header>
 
 <main>
 <div class="card">
-<h3>Scanner QR Siswa</h3>
-<p>Arahkan kamera ke QR Code kartu absensi siswa.</p>
+  <h3>Scanner QR Siswa</h3>
+  <p id="sessionInfo">Memeriksa sesi...</p>
 
-<button onclick="mulaiScanner()">
-MULAI SCAN KAMERA
-</button>
+  <button id="startBtn" onclick="startScanner()">
+    MULAI SCAN KAMERA
+  </button>
 
-<button class="stop" onclick="hentikanScanner()">
-HENTIKAN KAMERA
-</button>
+  <button id="stopBtn" onclick="stopScanner()" disabled>
+    HENTIKAN KAMERA
+  </button>
 
-<div id="reader"></div>
-
-<div id="hasil">
-Menunggu pemindaian QR...
-</div>
+  <div id="reader"></div>
+  <div id="status">Menunggu pemindaian QR...</div>
 </div>
 </main>
 
 <script>
-let scanner = null;
-let aktif = false;
+const API_URL =
+'https://script.google.com/macros/s/AKfycbwVDXieagCIouyjtrnRwHyQEirsxyy7Jm2STkGCSCCarz91XnnYhVoKci9LnttGbApi/exec';
 
-async function mulaiScanner() {
-  if (aktif) return;
+const params = new URLSearchParams(
+  location.hash.substring(1)
+);
+
+const ticket = params.get('ticket');
+const session = params.get('session');
+
+let scanner = null;
+let scanning = false;
+let processing = false;
+
+const statusBox = document.getElementById('status');
+
+document.getElementById('sessionInfo').textContent =
+  'Sesi: ' + (session || 'Belum dipilih');
+
+function status(message) {
+  statusBox.textContent = message;
+}
+
+async function startScanner() {
+  if (!ticket || !session) {
+    status('Tiket atau sesi tidak ditemukan. Silakan login kembali.');
+    return;
+  }
+
+  if (scanning) return;
 
   try {
     if (!scanner) {
-      scanner = new Html5Qrcode("reader");
+      scanner = new Html5Qrcode('reader');
     }
 
     await scanner.start(
-      { facingMode: "environment" },
-      {
-        fps: 10,
-        qrbox: { width: 240, height: 240 }
-      },
-      function(decodedText) {
-        document.getElementById("hasil").innerHTML =
-          "<b>QR BERHASIL TERBACA</b><br>" +
-          decodedText;
+      { facingMode: 'environment' },
+      { fps: 10, qrbox: { width: 240, height: 240 } },
+      async function(decodedText) {
+        if (processing) return;
 
-        hentikanScanner();
+        processing = true;
+        await stopScanner();
+
+        status('QR terbaca. Menyimpan absensi...');
+
+        kirimAbsensi(decodedText);
       }
     );
 
-    aktif = true;
+    scanning = true;
+    document.getElementById('startBtn').disabled = true;
+    document.getElementById('stopBtn').disabled = false;
+    status('Kamera aktif. Arahkan ke QR siswa.');
 
-    document.getElementById("hasil").textContent =
-      "Kamera aktif. Arahkan ke QR siswa.";
-
-  } catch (error) {
-    document.getElementById("hasil").textContent =
-      "Kamera gagal dibuka: " + error;
+  } catch (err) {
+    status('Kamera gagal dibuka: ' + err);
   }
 }
 
-async function hentikanScanner() {
-  if (scanner && aktif) {
+async function stopScanner() {
+  if (scanner && scanning) {
     try {
       await scanner.stop();
-      aktif = false;
-    } catch (error) {
-      document.getElementById("hasil").textContent =
-        "Gagal menghentikan kamera: " + error;
-    }
+    } catch (err) {}
   }
+
+  scanning = false;
+  document.getElementById('startBtn').disabled = false;
+  document.getElementById('stopBtn').disabled = true;
+}
+
+function kirimAbsensi(kodeQR) {
+  const callbackName = 'neplusaCallback';
+
+  const script = document.createElement('script');
+
+  const timeout = setTimeout(() => {
+    cleanup();
+    processing = false;
+    status('Waktu koneksi habis. Silakan coba lagi.');
+  }, 20000);
+
+  function cleanup() {
+    clearTimeout(timeout);
+    script.remove();
+    delete window[callbackName];
+  }
+
+  window[callbackName] = function(result) {
+    cleanup();
+    processing = false;
+
+    if (result.success) {
+      status('BERHASIL! ' + JSON.stringify(result.data));
+    } else {
+      status('GAGAL: ' + result.message);
+    }
+  };
+
+  const url = new URL(API_URL);
+  url.searchParams.set('action', 'scan');
+  url.searchParams.set('ticket', ticket);
+  url.searchParams.set('code', kodeQR);
+  url.searchParams.set('session', session);
+  url.searchParams.set('callback', callbackName);
+
+  script.src = url.toString();
+
+  script.onerror = function() {
+    cleanup();
+    processing = false;
+    status('Gagal menghubungi server. Periksa koneksi internet.');
+  };
+
+  document.body.appendChild(script);
 }
 </script>
-
 </body>
 </html>
